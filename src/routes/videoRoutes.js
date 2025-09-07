@@ -1,22 +1,27 @@
 import express from "express";
-import path from "path";
+import { v2 as cloudinary } from "cloudinary";
+import { CloudinaryStorage } from "multer-storage-cloudinary";
 import multer from "multer";
-import fs from "fs";
+import dotenv from "dotenv";
 import Video from "../models/videoModel.js";
 
+dotenv.config();
 const router = express.Router();
 
-// Multer storage
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    if (file.mimetype.startsWith("video")) {
-      cb(null, "uploads/videos");
-    } else {
-      cb(new Error("❌ الملف لازم يكون فيديو"), false);
-    }
-  },
-  filename: function (req, file, cb) {
-    cb(null, Date.now() + path.extname(file.originalname));
+// ☁️ إعدادات Cloudinary
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
+// 🎥 Multer + Cloudinary Storage
+const storage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: "videos", // الفولدر اللي هيتخزن فيه الفيديوهات
+    resource_type: "video", // مهم علشان يقبل الفيديو مش الصور بس
+    allowed_formats: ["mp4", "mov", "avi", "mkv"],
   },
 });
 
@@ -35,23 +40,25 @@ router.get("/", async (req, res) => {
 // ✅ POST - رفع فيديو (Replace القديم)
 router.post("/", upload.single("video"), async (req, res) => {
   try {
-    if (!req.file) {
+    if (!req.file || !req.file.path) {
       return res.status(400).json({ message: "❌ لازم ترفع فيديو" });
     }
 
-    // لو فيه فيديو قديم → نمسحه من الـ DB ومن الفولدر
+    // لو فيه فيديو قديم → نحذفه من Cloudinary و DB
     const oldVideo = await Video.findOne();
     if (oldVideo) {
-      const oldPath = path.join("uploads", oldVideo.video.replace("/uploads/", ""));
-      if (fs.existsSync(oldPath)) {
-        fs.unlinkSync(oldPath);
+      if (oldVideo.public_id) {
+        await cloudinary.uploader.destroy(oldVideo.public_id, {
+          resource_type: "video",
+        });
       }
       await Video.findByIdAndDelete(oldVideo._id);
     }
 
-    // نرفع الجديد
+    // احفظ الجديد
     const videoItem = new Video({
-      video: `/uploads/videos/${req.file.filename}`,
+      video: req.file.path, // رابط الفيديو على Cloudinary
+      public_id: req.file.filename, // الـ public_id علشان نقدر نحذف بعدين
     });
 
     const savedVideo = await videoItem.save();
@@ -62,19 +69,20 @@ router.post("/", upload.single("video"), async (req, res) => {
   }
 });
 
-// ✅ DELETE - حذف الفيديو (اختياري)
+// ✅ DELETE - حذف الفيديو
 router.delete("/", async (req, res) => {
   try {
     const video = await Video.findOne();
     if (!video) return res.status(404).json({ message: "❌ مفيش فيديو متخزن" });
 
-    const videoPath = path.join("uploads", video.video.replace("/uploads/", ""));
-    if (fs.existsSync(videoPath)) {
-      fs.unlinkSync(videoPath);
+    if (video.public_id) {
+      await cloudinary.uploader.destroy(video.public_id, {
+        resource_type: "video",
+      });
     }
 
     await Video.findByIdAndDelete(video._id);
-    res.json({ message: "✅ تم حذف الفيديو" });
+    res.json({ message: "✅ تم حذف الفيديو من Cloudinary" });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

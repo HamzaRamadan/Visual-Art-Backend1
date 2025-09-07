@@ -1,13 +1,23 @@
 import express from "express";
 import Ad from "../models/ads.js";
-import { upload } from "../middleware/uploadMiddleware.js"; // Multer middleware لرفع الصور
+import { upload } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
 // ✅ إضافة إعلان جديد (صور متعددة)
 router.post("/", upload.array("images", 10), async (req, res) => {
   try {
-    const images = req.files ? req.files.map((f) => `/uploads/${f.filename}`) : [];
+    let images = [];
+
+    if (req.files && req.files.length > 0) {
+      if (process.env.USE_CLOUDINARY === "true") {
+        // 📤 Cloudinary: Multer-storage-cloudinary بيرجع f.path = secure_url
+        images = req.files.map((f) => f.path);
+      } else {
+        // 💻 Local: Multer disk storage
+        images = req.files.map((f) => `/uploads/${f.filename}`);
+      }
+    }
 
     if (images.length === 0) {
       return res.status(400).json({ error: "No images uploaded" });
@@ -18,7 +28,7 @@ router.post("/", upload.array("images", 10), async (req, res) => {
 
     res.status(201).json(newAd);
   } catch (err) {
-    console.error(err);
+    console.error("❌ Error creating ad:", err);
     res.status(500).json({ error: "Error creating ad" });
   }
 });
@@ -29,7 +39,7 @@ router.get("/", async (req, res) => {
     const ads = await Ad.find();
     res.json(ads);
   } catch (err) {
-    console.error(err);
+    console.error("❌ Error fetching ads:", err);
     res.status(500).json({ error: "Error fetching ads" });
   }
 });
@@ -37,7 +47,15 @@ router.get("/", async (req, res) => {
 // ✅ تعديل إعلان (إضافة صور جديدة فوق القديمة)
 router.put("/:id", upload.array("images", 10), async (req, res) => {
   try {
-    const images = req.files ? req.files.map((f) => `/uploads/${f.filename}`) : [];
+    let images = [];
+
+    if (req.files && req.files.length > 0) {
+      if (process.env.USE_CLOUDINARY === "true") {
+        images = req.files.map((f) => f.path);
+      } else {
+        images = req.files.map((f) => `/uploads/${f.filename}`);
+      }
+    }
 
     const updatedAd = await Ad.findByIdAndUpdate(
       req.params.id,
@@ -49,7 +67,7 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
 
     res.json(updatedAd);
   } catch (err) {
-    console.error(err);
+    console.error("❌ Error updating ad:", err);
     res.status(500).json({ error: "Error updating ad" });
   }
 });
@@ -62,7 +80,7 @@ router.delete("/:id", async (req, res) => {
 
     res.json({ message: "Ad deleted successfully" });
   } catch (err) {
-    console.error(err);
+    console.error("❌ Error deleting ad:", err);
     res.status(500).json({ error: "Error deleting ad" });
   }
 });
@@ -70,7 +88,7 @@ router.delete("/:id", async (req, res) => {
 // ✅ حذف صورة واحدة من إعلان
 router.delete("/:id/image", async (req, res) => {
   try {
-    const { image } = req.body; // الصورة جاية من الـ frontend
+    const { image } = req.body;
 
     if (!image) {
       return res.status(400).json({ error: "Image URL is required" });
@@ -78,7 +96,7 @@ router.delete("/:id/image", async (req, res) => {
 
     const updatedAd = await Ad.findByIdAndUpdate(
       req.params.id,
-      { $pull: { images: image } }, // شيل الصورة من الـ array
+      { $pull: { images: image } },
       { new: true }
     );
 
@@ -86,7 +104,7 @@ router.delete("/:id/image", async (req, res) => {
 
     res.json({ message: "Image deleted successfully", ad: updatedAd });
   } catch (err) {
-    console.error(err);
+    console.error("❌ Error deleting image:", err);
     res.status(500).json({ error: "Error deleting image" });
   }
 });
